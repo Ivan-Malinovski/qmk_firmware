@@ -20,6 +20,27 @@ static const uint8_t speed_levels[] = {2, 4, 6, 8, 12};
 #define SPEED_LEVEL_COUNT (sizeof(speed_levels) / sizeof(speed_levels[0]))
 static uint8_t speed_index = 1; // default index 1 = divisor 4
 
+// ── Agent status overlay ─────────────────────────────────────────────────────
+// host_takeover flag: when true, rgb_matrix_indicators_advanced_user returns
+// true without painting so the host can drive a stock VIA animation via channel
+// 0xFD. Synced to the slave half via SPLIT_TRANSACTION_IDS_USER HOST_TAKEOVER_SYNC.
+static bool host_takeover = false;
+
+void user_host_takeover_sync_read(void) {
+    transaction_rpc_recv(HOST_TAKEOVER_SYNC, sizeof(host_takeover), &host_takeover);
+}
+
+void user_host_takeover_sync_write(void) {
+    transaction_rpc_send(HOST_TAKEOVER_SYNC, sizeof(host_takeover), &host_takeover);
+}
+
+// rgb_matrix_indicators_advanced_user: skip firmware layer-color painting when
+// the host has taken over (lets a stock VIA animation show through instead).
+bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
+    if (host_takeover) return true;  // host owns the LEDs; defer to base animation
+    return false;
+}
+
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
     [_BASE] = LAYOUT(
@@ -69,11 +90,6 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
 };
 #endif
 
-// Touchpad gestures:
-// 1-finger tap = left click, 1-finger tap+hold = left drag
-// 2-finger tap = right click, 2-finger tap+hold = right drag
-// 3-finger tap = middle click, 3-finger tap+hold = middle drag
-
 // Touchpad speed cycling
 extern uint8_t digitizer_mouse_speed_divisor;
 
@@ -100,9 +116,23 @@ bool process_record_user(uint16_t keycode, keyrecord_t *record) {
     return true;
 }
 
-// Debug: VIA custom value handler for momentum state
-// data = [command_id, channel_id, value_id, ...]
+// VIA custom value handler: channel 0xFD = host_takeover, 0xFE = momentum debug.
 void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
+    if (data[1] == 0xFD) {
+        // Channel 0xFD: GET/SET the host_takeover flag.
+        // GET (command 0x08): reply with current value at offset 2.
+        // SET (command 0x07): apply value from offset 2, trigger split sync.
+        if (data[0] == 0x08) {
+            data[2] = host_takeover ? 1 : 0;
+        } else if (data[0] == 0x07 && length >= 3) {
+            host_takeover = (data[2] != 0);
+            if (is_keyboard_master()) {
+                transaction_rpc_exec(HOST_TAKEOVER_SYNC);
+            }
+        }
+        return;
+    }
+
     if (data[1] == 0xFE) {
         // Fill starting at data[2]
         data[2] = (uint8_t)dbg_state;
@@ -120,11 +150,17 @@ void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
     }
 }
 
-// Touchpad: mouse fallback mode (macOS doesn't support Windows PTP protocol)
+// Touchpad: mouse fallback mode (macOS doesn't support Windows PTP protocol).
+// 1-finger tap = left click, 1-finger tap+hold = left drag
+// 2-finger tap = right click, 2-finger tap+hold = right drag
+// 3-finger tap = middle click, 3-finger tap+hold = middle drag
 
 // 4-key reset combo: Q + Z + P + / held for 1 second -> QK_BOOT
 // Q=[1,1], Z=[3,1], P=[6,4], /=[8,4]
 static uint32_t reset_timer = 0;
+
+// Periodic split sync so the slave half receives host_takeover updates.
+static uint32_t split_sync_timer = 0;
 
 void matrix_scan_user(void) {
     if (matrix_is_on(1, 1) && matrix_is_on(3, 1) && matrix_is_on(6, 4) && matrix_is_on(8, 4)) {
@@ -135,5 +171,13 @@ void matrix_scan_user(void) {
         }
     } else {
         reset_timer = 0;
+    }
+
+    // Sync host_takeover to the slave half every 50 ms.
+    if (timer_elapsed32(split_sync_timer) > 50) {
+        split_sync_timer = timer_read32();
+        if (is_keyboard_master()) {
+            transaction_rpc_exec(HOST_TAKEOVER_SYNC);
+        }
     }
 }

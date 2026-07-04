@@ -1,6 +1,10 @@
 #pragma once
 #define TAPPING_TERM 200
 
+// Split-keyboard sync: carry host_takeover flag to the slave half.
+// The 0xFD channel handler in keymap.c reads/writes this enum value.
+#define SPLIT_TRANSACTION_IDS_USER HOST_TAKEOVER_SYNC
+
 // Scroll speed (higher = slower, default 10)
 // Higher divisor = smaller scroll increments = smoother feel on macOS
 #define DIGITIZER_SCROLL_DIVISOR 120
