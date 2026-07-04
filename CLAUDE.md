@@ -96,7 +96,7 @@ Encoder (left half, all layers): CCW = `LCTL(KC_RGHT)`, CW = `LCTL(KC_LEFT)` (wo
 
 This keymap includes a **host_takeover** patch (~10 lines) that lets a host-side
 Python helper drive the RGB matrix via stock VIA v3 commands. See the companion
-repo [procyon-agent-status](https://github.com/Ivan/procyon-agent-status).
+repo [procyon-agent-status](https://github.com/Ivan-Malinovski/procyon-agent-status).
 
 ### What the patch adds
 
